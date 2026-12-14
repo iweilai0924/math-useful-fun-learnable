@@ -210,10 +210,10 @@
   // Keyboard
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && overviewOn()) { e.preventDefault(); toggleOverview(false); return; }
-    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown' || e.key === 'ArrowDown') {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
       e.preventDefault();
       next();
-    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'ArrowUp') {
+    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
       e.preventDefault();
       prev();
     } else if (e.key === 'Home') {
@@ -710,7 +710,7 @@
   function navBlocked() { return document.documentElement.classList.contains('plan-on') || document.body.classList.contains('overview-on') || document.querySelector('#overview.is-on, .overview.is-on, body.overview'); }
   document.addEventListener('keydown', function (e) {
     if (on) return;                                                   // 編輯模式不攔
-    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown' || e.key === 'ArrowDown') {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
       var s = activeSlide(); if (s && pendingIn(s).length && reveal(s)) { e.preventDefault(); e.stopPropagation(); }
     }
   }, true);
@@ -830,7 +830,7 @@
     var tag = root.querySelector('#deck-edits');
     if (!tag) { tag = document.createElement('script'); tag.id = 'deck-edits'; tag.type = 'application/json'; }
     // deck-edits 必須排在載入 presenter.js 的 <script> 之前：presenter.js 一載入就讀它，排在後面＝重開檔時還沒解析到，修改只剩 localStorage 撐著
-    var loader = Array.from(root.querySelectorAll('script[src]')).filter(function (s) { return /(^|\/)presenter[\w.-]*\.js([?#].*)?$/.test(s.getAttribute('src') || ''); })[0];
+    var loader = Array.from(root.querySelectorAll('script[src]')).filter(function (s) { return /(^|\/)presenter\.js([?#].*)?$/.test(s.getAttribute('src') || ''); })[0];
     if (loader && loader.parentNode) loader.parentNode.insertBefore(tag, loader);
     else if (!tag.parentNode) root.querySelector('body').appendChild(tag);
     var payload = { deck: document.title, saved: new Date().toISOString(), rev: embRev, edits: edits };
@@ -993,9 +993,9 @@
   document.addEventListener('keydown', function (e) {
     if (editing() || e.altKey || e.ctrlKey || e.metaKey) return;
     var s = active(); if (!s) return;
-    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown' || e.key === 'ArrowDown') {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
       if (forward(s)) { e.preventDefault(); e.stopImmediatePropagation(); }
-    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'ArrowUp') {
+    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
       if (back(s)) { e.preventDefault(); e.stopImmediatePropagation(); }
     }
   }, true);
@@ -1014,302 +1014,3 @@
     }).observe(s, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
   });
 })();
-
-/* ── 簡報者模式 speaker（patch_speaker.py）開始 ── 2026-12-13 加：播放時另開視窗看逐字稿（像投影片軟體的簡報者檢視畫面）
- * 這段的原始檔是 present-pipeline-v1/speaker.js；patch_speaker.py 把它塞進（或更新）各 kit 的 presenter.js。
- *
- * 用法：播放時按 S → 另開一個「簡報者視窗」（拖到筆電螢幕上），投影幕那個視窗照常全螢幕播放。
- *   簡報者視窗：左上＝目前這頁、右上＝下一頁、下方＝這頁的講者備註（字可放大縮小）、上方＝頁碼／計時／時鐘。
- *   兩邊同步：在任一個視窗按簡報筆／方向鍵／空白，兩邊一起前進後退（揭曉步驟、隱藏頁、慢鏡頭都照主視窗的規則）。
- *   備註來源：每頁 <aside class="plan-note"> 裡的 .plan-note__source（只顯示這一塊，不顯示 plan-note__meta 的製作註記）；
- *   開頭的 <b>講者備註</b>／<b>逐字講稿</b> 這類標籤會拿掉。沒有就顯示「這頁沒有講者備註」。
- * 同步用 BroadcastChannel（同一台電腦、同一個瀏覽器）；簡報者視窗網址＝原網址加 ?speaker。
- */
-(function () {
-  if (window.__speakerKit) return; window.__speakerKit = true;
-  var CH = 'deck-speaker:' + location.pathname;
-  var bc = ('BroadcastChannel' in window) ? new BroadcastChannel(CH) : null;
-  var isSpeaker = /[?&]speaker\b/.test(location.search);
-  function slidesAll() { return Array.prototype.slice.call(document.querySelectorAll('.deck > .slide')); }
-  function activeIndex() { var s = slidesAll(); for (var i = 0; i < s.length; i++) if (s[i].classList.contains('active')) return i; return 0; }
-
-  /* ───────── 主視窗（投影幕）───────── */
-  if (!isSpeaker) {
-    if (!bc) return;
-    var last = -1;
-    function announce(force) {
-      var i = activeIndex(); if (!force && i === last) return; last = i;
-      bc.postMessage({ type: 'slide', i: i, n: slidesAll().length });
-    }
-    new MutationObserver(function () { announce(false); })
-      .observe(document.querySelector('.deck') || document.body, { attributes: true, attributeFilter: ['class'], subtree: true });
-    bc.onmessage = function (e) {
-      var m = e.data || {};
-      if (m.type === 'hello') announce(true);
-      if (m.type === 'key') {   // 簡報者視窗按的鍵：在主視窗重播一次，照主視窗的規則（揭曉、隱藏頁…）前進後退
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: m.key, code: m.code || '', bubbles: true, cancelable: true }));
-        document.dispatchEvent(new KeyboardEvent('keyup', { key: m.key, code: m.code || '', bubbles: true, cancelable: true }));
-      }
-      if (m.type === 'goto') {
-        var cur = activeIndex(), tgt = m.i;
-        if (tgt === cur) return;
-        location.hash = '#' + (tgt + 1);
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-      }
-    };
-    document.addEventListener('keydown', function (e) {
-      if (e.isTrusted === false) return;
-      if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey &&
-          !document.documentElement.classList.contains('edit-on') && !(e.target && e.target.isContentEditable)) {
-        e.preventDefault();
-        var url = location.href.split('#')[0]; url += (url.indexOf('?') >= 0 ? '&' : '?') + 'speaker';
-        var w = window.open(url + '#' + (activeIndex() + 1), 'deck-speaker', 'width=1280,height=800');
-        if (w) w.focus();
-      }
-    }, true);
-    return;
-  }
-
-  /* ───────── 簡報者視窗 ───────── */
-  var css = '' +
-    'html.speaker-mode,html.speaker-mode body{background:#1f2420!important;overflow:hidden;}' +
-    'html.speaker-mode .deck,html.speaker-mode .progress,html.speaker-mode #edit-bar,html.speaker-mode .mode-hint,html.speaker-mode #plan-panel,html.speaker-mode #overview{display:none!important;}' +
-    '.spk{position:fixed;inset:0;display:grid;grid-template-columns:1.55fr 1fr;grid-template-rows:auto auto 1fr;gap:14px;padding:14px 18px 18px;color:#eef2ea;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;box-sizing:border-box;}' +
-    '.spk__bar{grid-column:1/3;display:flex;align-items:center;gap:22px;font-size:20px;}' +
-    '.spk__page{font-weight:700;font-variant-numeric:tabular-nums;}' +
-    '.spk__timer{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;color:#c9e7a3;}' +
-    '.spk__clock{opacity:.65;font-variant-numeric:tabular-nums;}' +
-    '.spk__sp{flex:1;}' +
-    '.spk button{font:inherit;font-size:15px;color:#eef2ea;background:#323a33;border:1px solid #4a554b;border-radius:8px;padding:6px 12px;cursor:pointer;}' +
-    '.spk button:hover{background:#3d473e;}' +
-    '.spk__lab{font-size:14px;letter-spacing:.08em;opacity:.6;margin:0 0 6px;}' +
-    '.spk__stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:#fff;container-type:inline-size;}' +
-    '.spk__stage > .slide{opacity:1!important;pointer-events:none!important;position:absolute;inset:0;}' +
-    '.spk__stage .plan-note{display:none!important;}' +
-    '.spk__cur{grid-column:1;grid-row:2;}' +
-    '.spk__next{grid-column:2;grid-row:2;align-self:start;}' +
-    '.spk__next .spk__stage{opacity:.92;}' +
-    '.spk__end{display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;border:1px dashed #4a554b;border-radius:6px;opacity:.6;}' +
-    '.spk__notes{grid-column:1/3;grid-row:3;min-height:0;overflow:auto;background:#272d28;border-radius:8px;padding:16px 22px;line-height:1.75;}' +
-    '.spk__notes .spk__txt{font-size:var(--spk-fs,26px);}' +
-    '.spk__notes .spk__none{opacity:.5;}' +
-    '.spk__hidden[hidden]{display:none!important;}' +
-    '.spk__hidden{display:inline-block;margin-left:10px;padding:2px 8px;border-radius:6px;background:#6b5a1e;font-size:14px;}';
-  var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
-  document.documentElement.classList.add('speaker-mode');
-  document.title = '簡報者｜' + document.title;
-
-  var ui = document.createElement('div'); ui.className = 'spk';
-  ui.innerHTML =
-    '<div class="spk__bar"><span class="spk__page"></span><span class="spk__hidden" hidden>隱藏頁</span>' +
-    '<span class="spk__timer">00:00</span><button type="button" data-a="pause">暫停</button><button type="button" data-a="reset">歸零</button>' +
-    '<span class="spk__sp"></span><span class="spk__clock"></span>' +
-    '<button type="button" data-a="fs-">字 −</button><button type="button" data-a="fs+">字 ＋</button></div>' +
-    '<div class="spk__cur"><div class="spk__lab">目前這頁</div><div class="spk__stage" data-k="cur"></div></div>' +
-    '<div class="spk__next"><div class="spk__lab">下一頁</div><div class="spk__stage" data-k="next"></div></div>' +
-    '<div class="spk__notes"><div class="spk__lab">講者備註</div><div class="spk__txt"></div></div>';
-  document.body.appendChild(ui);
-
-  var FS_KEY = 'deck-speaker-fs', fs = 26;
-  try { fs = +localStorage.getItem(FS_KEY) || 26; } catch (e) {}
-  function setFs(v) { fs = Math.max(16, Math.min(48, v)); ui.style.setProperty('--spk-fs', fs + 'px'); try { localStorage.setItem(FS_KEY, fs); } catch (e) {} }
-  setFs(fs);
-
-  var t0 = Date.now(), paused = false, pausedAt = 0;
-  function pad(n) { return (n < 10 ? '0' : '') + n; }
-  function tick() {
-    var ms = (paused ? pausedAt : Date.now()) - t0, s = Math.floor(ms / 1000);
-    ui.querySelector('.spk__timer').textContent = (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
-    var d = new Date(); ui.querySelector('.spk__clock').textContent = pad(d.getHours()) + ':' + pad(d.getMinutes());
-  }
-  setInterval(tick, 500); tick();
-
-  ui.addEventListener('click', function (e) {
-    var b = e.target.closest('button'); if (!b) return; e.stopPropagation();
-    var a = b.getAttribute('data-a');
-    if (a === 'reset') { t0 = Date.now(); pausedAt = t0; }
-    if (a === 'pause') { if (paused) { t0 += Date.now() - pausedAt; paused = false; b.textContent = '暫停'; } else { pausedAt = Date.now(); paused = true; b.textContent = '繼續'; } }
-    if (a === 'fs+') setFs(fs + 2);
-    if (a === 'fs-') setFs(fs - 2);
-    tick();
-  }, true);
-
-  function snapshot(slide, box) {
-    box.innerHTML = '';
-    if (!slide) return;
-    var c = slide.cloneNode(true);
-    c.classList.remove('active'); c.removeAttribute('id');
-    c.querySelectorAll('.is-pending').forEach(function (el) { el.classList.remove('is-pending'); });   // 目前頁：揭曉的內容先全部看得到
-    c.querySelectorAll('script').forEach(function (el) { el.remove(); });
-    c.querySelectorAll('[id]').forEach(function (el) { el.removeAttribute('id'); });
-    box.appendChild(c);
-  }
-  function notesOf(slide) {
-    var src = slide && slide.querySelector('.plan-note .plan-note__source');
-    if (!src) return '';
-    var c = src.cloneNode(true);
-    var b = c.querySelector('b');
-    if (b && /講者備註|逐字講稿|講述要點|對應原文|講稿/.test(b.textContent) && c.firstChild === b) b.remove();
-    var html = c.innerHTML.replace(/^\s*(<br\s*\/?>\s*)+/, '').trim();
-    if (!c.textContent.replace(/[（）()\s]/g, '').length || /^（?(原檔)?無講者備註|^（?新頁，無講者備註/.test(c.textContent.trim())) return '';
-    return html;
-  }
-  function render(i) {
-    var s = slidesAll(); if (!s.length) return;
-    i = Math.max(0, Math.min(s.length - 1, i));
-    var nxt = -1; for (var j = i + 1; j < s.length; j++) if (!s[j].hasAttribute('data-hidden')) { nxt = j; break; }
-    ui.querySelector('.spk__page').textContent = '第 ' + (i + 1) + ' / ' + s.length + ' 頁';
-    ui.querySelector('.spk__hidden').hidden = !s[i].hasAttribute('data-hidden');
-    snapshot(s[i], ui.querySelector('[data-k="cur"]'));
-    var nb = ui.querySelector('[data-k="next"]');
-    if (nxt >= 0) { nb.className = 'spk__stage'; snapshot(s[nxt], nb); } else { nb.className = 'spk__end'; nb.innerHTML = '最後一頁了'; }
-    var n = notesOf(s[i]), t = ui.querySelector('.spk__txt');
-    t.innerHTML = n || '<span class="spk__none">這頁沒有講者備註</span>';
-    ui.querySelector('.spk__notes').scrollTop = 0;
-  }
-
-  // 鍵盤：翻頁鍵轉給主視窗（主視窗決定揭曉／隱藏頁），自己不翻
-  var NAV = { ArrowRight: 1, ArrowLeft: 1, ArrowDown: 1, ArrowUp: 1, PageDown: 1, PageUp: 1, ' ': 1, Home: 1, End: 1 };
-  window.addEventListener('keydown', function (e) {
-    if (NAV[e.key]) { e.preventDefault(); e.stopImmediatePropagation(); if (bc) bc.postMessage({ type: 'key', key: e.key, code: e.code }); return; }
-    if (e.key === '+' || e.key === '=') { setFs(fs + 2); e.stopImmediatePropagation(); return; }
-    if (e.key === '-') { setFs(fs - 2); e.stopImmediatePropagation(); return; }
-    e.stopImmediatePropagation();   // 其他鍵（E、H、O…）在簡報者視窗不作用，免得誤觸
-  }, true);
-  window.addEventListener('click', function (e) { if (!e.target.closest('.spk button')) { e.stopImmediatePropagation(); } }, true);
-
-  var start = parseInt((location.hash || '#1').slice(1), 10) - 1 || 0;
-  render(start);
-  if (bc) {
-    bc.onmessage = function (e) { var m = e.data || {}; if (m.type === 'slide') render(m.i); };
-    bc.postMessage({ type: 'hello' });
-  }
-})();
-/* ── 簡報者模式 speaker 結束 ── */
-
-/* 簡報筆：點過嵌入影片後焦點回到簡報（patch_clicker.py） */
-(function () {
-  window.addEventListener('blur', function () {
-    setTimeout(function () {
-      var a = document.activeElement;
-      if (a && a.tagName === 'IFRAME' && /youtube|youtu\.be|vimeo|player|drive\.google/i.test(a.getAttribute('src') || '')) {
-        a.blur(); window.focus();
-      }
-    }, 0);
-  });
-})();
-
-/* ── 鏡頭感 camera（patch_camera.py）開始 ── 2026-12-13 加
- * 這段的原始檔是 present-pipeline-v1/camera.js；各套 kit 的 presenter.js 由 patch_camera.py 塞進來（改原始檔後重跑即可同步）。
- *
- * 把 <img> 包進 <div class="cam" …>，圖片就有鏡頭效果。三種用法：
- *   1. 只要慢推鏡：<div class="cam"><img …></div>
- *      進頁後圖片極慢地推近（約 20 秒推 5%），像紀錄片。
- *   2. 按一下放大局部：<div class="cam" data-cam="49,33,3,聖母百花大教堂的圓頂|87,89,3|50,50,1"><img …></div>
- *      按簡報筆（→ ↓ 空白 PageDown）或點右邊，鏡頭推到下一站、四周變暗；全部走完再按才翻頁；← 退一站；離頁自動重設。
- *   3. 自動放大（不用按）：同 2，再加 data-cam-auto
- *      進頁後自己一站一站走。data-cam-auto="2.5"＝每站停 2.5 秒（預設 2.5）；只寫一站就是「進頁後慢慢推到那裡停住」。
- *
- * data-cam：每站用「|」隔開，一站寫「橫向位置%, 縱向位置%, 放大倍數, 說明字」（說明字可省略）。
- *   位置＝要看的那一點在原圖的百分比（左上角 0,0；右下角 100,100）；最後一站寫 50,50,1 就是退回全景。
- * 其他選項：data-cam-speed="3"＝鏡頭移動秒數（預設：按一下 1.6 秒、自動 3 秒）；data-cam-delay="1"＝自動模式進頁後等幾秒才開始（預設 0.8）；
- *   data-cam-drift="off"＝不要慢推鏡。
- * 框的大小：.cam 會撐滿原本 img 的位置；要固定大小就給 .cam 寫 height＋aspect-ratio（例：height:calc(26*var(--u));aspect-ratio:2800/1317）。
- * 按 M 關動態時：慢推鏡停掉、鏡頭瞬間切換。列印／PDF 一律印全景。
- */
-(function () {
-  if (window.__camKit) return; window.__camKit = true;
-
-  var css = '' +
-    '.cam{position:relative;overflow:hidden;}' +
-    '.cam__drift{width:100%;height:100%;transform-origin:50% 50%;}' +
-    '.slide.active .cam:not([data-cam-drift="off"]) .cam__drift{animation:camDrift 20s ease-out both;}' +
-    '@keyframes camDrift{from{transform:scale(1)}to{transform:scale(1.05)}}' +
-    '.cam img{display:block;width:100%;height:100%;object-fit:cover;transform-origin:0 0;' +
-      'transition:transform var(--cam-speed,1.6s) cubic-bezier(.65,0,.35,1);will-change:transform;}' +
-    '.cam::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 1.2s ease;' +
-      'background:radial-gradient(ellipse 46% 52% at 50% 50%,rgba(0,0,0,0) 55%,rgba(20,16,10,.55) 100%);}' +
-    '.cam.is-zoomed::after{opacity:1;}' +
-    '.cam__cap{position:absolute;left:calc(1.4*var(--u,1vw));bottom:calc(1.4*var(--u,1vw));max-width:80%;' +
-      'padding:calc(.5*var(--u,1vw)) calc(1.1*var(--u,1vw));border-radius:999px;background:rgba(0,75,36,.92);color:#fff;' +
-      'font-size:calc(1.6*var(--u,1vw));font-weight:700;line-height:1.3;opacity:0;transform:translateY(8px);' +
-      'visibility:hidden;transition:opacity .5s ease,transform .5s ease,visibility 0s linear .5s;pointer-events:none;}' +
-    '.cam__cap.is-on{opacity:1;transform:none;visibility:visible;transition-delay:calc(var(--cam-speed,1.6s) * .7);}' +
-    '.cam.stepclick{cursor:zoom-in;}' +
-    'html.no-motion .cam__drift{animation:none!important}html.no-motion .cam img{transition-duration:.01s}' +
-    '@media print{.cam img{transform:none!important}.cam__drift{animation:none!important}.cam__cap{display:none}.cam::after{opacity:0}}';
-  var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
-
-  function parse(el) {
-    var t = (el.getAttribute('data-cam') || '').trim(); if (!t) return [];
-    return t.split('|').map(function (x) {
-      var p = x.split(','); return { x: +p[0], y: +p[1], s: +p[2] || 1, cap: p.slice(3).join(',').trim() };
-    }).filter(function (o) { return !isNaN(o.x) && !isNaN(o.y); });
-  }
-  function stopFromClass(el) {
-    var k = 0; el.classList.forEach(function (c) { var m = /^s(\d+)$/.exec(c); if (m) k = Math.max(k, +m[1]); }); return k;
-  }
-  function apply(el, k) {
-    var stops = el.__stops, img = el.querySelector('img'); if (!img) return;
-    var o = k ? stops[k - 1] : { x: 50, y: 50, s: 1 };
-    var s = Math.max(1, o.s), half = 50 / s;
-    var fx = Math.min(100 - half, Math.max(half, o.x)), fy = Math.min(100 - half, Math.max(half, o.y));
-    // 以左上角為原點放大 s 倍，再平移讓 (fx,fy) 落在框的正中央；靠邊的點會停在圖的邊緣、不露出空白
-    img.style.transform = 'translate(' + (50 - fx * s) + '%,' + (50 - fy * s) + '%) scale(' + s + ')';
-    if (el.classList.contains('is-zoomed') !== (s > 1.01)) el.classList.toggle('is-zoomed', s > 1.01);
-    el.__caps.forEach(function (c, i) { c.classList.toggle('is-on', i === k - 1 && !!stops[i].cap); });
-  }
-  function num(el, attr, dflt) { var v = parseFloat(el.getAttribute(attr)); return isNaN(v) ? dflt : v; }
-
-  document.querySelectorAll('.cam').forEach(function (el) {
-    var img = el.querySelector('img'); if (!img) return;
-    if (!img.parentNode.classList.contains('cam__drift')) {
-      var d = document.createElement('div'); d.className = 'cam__drift';
-      img.parentNode.insertBefore(d, img); d.appendChild(img);
-    }
-    var stops = parse(el); el.__stops = stops;
-    el.__caps = stops.map(function (o) {
-      var c = document.createElement('div'); c.className = 'cam__cap'; c.textContent = o.cap; el.appendChild(c); return c;
-    });
-    if (!stops.length) return;                                   // 只有慢推鏡
-    var auto = el.hasAttribute('data-cam-auto');
-    el.style.setProperty('--cam-speed', num(el, 'data-cam-speed', auto ? 3 : 1.6) + 's');
-
-    if (!auto) {                                                 // 按一下放大：交給 presenter 的 .stepclick 導覽（前進、後退、離頁重設）
-      el.setAttribute('data-n', stops.length);
-      el.classList.add('stepclick');
-      el.addEventListener('click', function (e) {
-        if (document.documentElement.classList.contains('edit-on')) return;
-        var k = +el.dataset.k || 0; if (k >= stops.length) return;
-        k += 1; el.dataset.k = k; el.classList.add('s' + k);
-        if (k >= stops.length) el.classList.add('is-done');
-        e.stopPropagation();
-      });
-      new MutationObserver(function () { apply(el, stopFromClass(el)); }).observe(el, { attributes: true, attributeFilter: ['class'] });
-      apply(el, 0);
-      return;
-    }
-
-    // 自動放大：進頁就自己走，離頁重設
-    var slide = el.closest('.slide'), timers = [];
-    var hold = num(el, 'data-cam-auto', 2.5), speed = num(el, 'data-cam-speed', 3), delay = num(el, 'data-cam-delay', 0.8);
-    function clear() { timers.forEach(clearTimeout); timers = []; }
-    function play() {
-      clear(); apply(el, 0);
-      var t = delay;
-      stops.forEach(function (_, i) {
-        timers.push(setTimeout(function () { apply(el, i + 1); }, t * 1000));
-        t += speed + hold;
-      });
-    }
-    apply(el, 0);
-    if (!slide) { play(); return; }
-    var wasOn = slide.classList.contains('active');
-    if (wasOn) play();
-    new MutationObserver(function () {
-      var on = slide.classList.contains('active'); if (on === wasOn) return; wasOn = on;
-      if (on) play(); else { clear(); setTimeout(function () { if (!slide.classList.contains('active')) apply(el, 0); }, 450); }
-    }).observe(slide, { attributes: true, attributeFilter: ['class'] });
-  });
-})();
-/* ── 鏡頭感 camera 結束 ── */
